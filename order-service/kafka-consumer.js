@@ -24,26 +24,50 @@ class KafkaConsumer {
     try {
       await this.consumer.subscribe({
         topic: config.topics.USER_CREATED,
-        fromBeginning: true,
+        fromBeginning: false,
+      });
+
+      await this.consumer.subscribe({
+        topic: config.topics.PAYMENT_COMPLETED,
+        fromBeginning: false,
       });
 
       await this.consumer.run({
-        eachMessage: async ({ topic, partition, message }) => {
+        eachMessage: async ({ topic, message }) => {
           try {
-            const userData = JSON.parse(message.value.toString());
-            console.log(`Received user created event: ${userData.id}`);
+            const valueReceived = JSON.parse(message.value.toString());
 
-            // Handle user created event
-            this.orderService.handleUserCreated(userData);
+            switch (topic) {
+              case config.topics.USER_CREATED:
+                console.log(`USER_CREATED event received: ${valueReceived.id}`);
+                this.orderService.handleUserCreated(valueReceived);
+                break;
+
+              case config.topics.PAYMENT_COMPLETED:
+                console.log(
+                  `PAYMENT_COMPLETED event received for order ${valueReceived.orderId} with status ${valueReceived.status}`
+                );
+
+                await this.orderService.updateOrderStatusFromPayment(
+                  valueReceived.orderId,
+                  valueReceived.status
+                );
+                break;
+
+              default:
+                console.warn(`Unhandled topic: ${topic}`);
+            }
           } catch (error) {
-            console.error("Error processing message:", error);
+            console.error("Error processing Kafka message:", error);
           }
         },
       });
 
-      console.log("Order service subscribed to user-created topic");
+      console.log(
+        "Order service subscribed to USER_CREATED and PAYMENT_COMPLETED topics"
+      );
     } catch (error) {
-      console.error("Failed to subscribe to topic:", error);
+      console.error("Failed to subscribe to topics:", error);
     }
   }
 

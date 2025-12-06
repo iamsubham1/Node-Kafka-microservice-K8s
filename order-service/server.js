@@ -1,6 +1,7 @@
 const express = require("express");
 const { v4: uuidv4 } = require("uuid");
 const KafkaConsumer = require("./kafka-consumer");
+const KafkaProducer = require("./kafka-producer");
 const config = require("../shared/kafka-config");
 
 const app = express();
@@ -35,48 +36,64 @@ class OrderService {
       productName,
       quantity,
       price,
-      total: quantity * price,
+      total: Number(quantity) * Number(price),
       paymentType,
       status: "pending",
+      paymentStatus: "pending",
       createdAt: new Date().toISOString(),
     };
 
     orders.set(order.id, order);
     return order;
   }
-  // inside OrderService class
 
-  updateOrderStatus(orderId, newStatus) {
+  updateOrderStatusFromPayment(orderId, paymentStatus) {
     const order = orders.get(orderId);
     if (!order) {
       throw new Error(`Order ${orderId} not found`);
     }
 
-    // Optional: validate allowed status transitions
-    const allowed = {
-      pending: ["confirmed", "cancelled", "processing"],
-      created: ["processing", "cancelled"],
-      processing: ["shipped", "failed", "cancelled"],
-      shipped: ["delivered"],
-      delivered: [], // final
-      cancelled: [], // final
-      failed: [], // final
-    };
-
-    const cur = order.status;
-    const allowedNext = allowed[cur] || [];
-    if (allowedNext.length && !allowedNext.includes(newStatus)) {
-      throw new Error(`Invalid status transition: ${cur} -> ${newStatus}`);
+    // Map payment → order status
+    let newOrderStatus;
+    switch (paymentStatus) {
+      case "success":
+        newOrderStatus = "confirmed";
+        break;
+      case "failed":
+        newOrderStatus = "cancelled";
+        break;
+      default:
+        throw new Error(`Unknown payment status: ${paymentStatus}`);
     }
 
-    // update
-    order.status = newStatus;
+    // const allowed = {
+    //   pending: ["confirmed", "cancelled"],
+    //   confirmed: ["processing"],
+    //   processing: ["shipped", "failed"],
+    //   shipped: ["delivered"],
+    //   delivered: [],
+    //   cancelled: [],
+    //   failed: [],
+    // };
+
+    const current = order.status;
+    // const allowedNext = allowed[current] || [];
+
+    // if (allowedNext.length && !allowedNext.includes(newOrderStatus)) {
+    //   throw new Error(
+    //     `Invalid status transition: ${current} -> ${newOrderStatus}`
+    //   );
+    // }
+
+    order.status = newOrderStatus;
+    order.paymentStatus = paymentStatus;
     order.updatedAt = new Date().toISOString();
 
-    // persist back in-memory map
     orders.set(orderId, order);
 
-    console.log(`Order ${orderId} status updated: ${cur} -> ${newStatus}`);
+    console.log(
+      `Order ${orderId} status updated: ${current} -> ${newOrderStatus}`
+    );
 
     return order;
   }
@@ -97,6 +114,7 @@ class OrderService {
 }
 
 const orderService = new OrderService();
+const kafkaProducer = new KafkaProducer();
 const kafkaConsumer = new KafkaConsumer(orderService);
 
 // Health check
@@ -130,7 +148,9 @@ app.patch("/orders/:id", (req, res) => {
 });
 
 // Get orders by user ID
-app.get("/users/:userId/orders", (req, res) => {
+app.get("/users/orders/:userId", (req, res) => {
+  console.log(orders, "<<<<<<<<<");
+
   const userOrders = orderService.getOrdersByUserId(req.params.userId);
   res.json(userOrders);
 });
@@ -180,6 +200,7 @@ app.get("/cached-users", (req, res) => {
 // Start server
 async function startServer() {
   try {
+    await kafkaProducer.connect();
     await kafkaConsumer.connect();
     await kafkaConsumer.subscribe();
 
