@@ -1,0 +1,16 @@
+{
+  "name": "kafka-microservices",
+  "version": "1.0.0",
+  "description": "Simple microservices with Kafka communication",
+  "scripts": {
+    "install-all": "npm install && cd user-service && npm install && cd ../order-service && npm install",
+    "start-kafka": "docker-compose up -d",
+    "start-user": "cd user-service && npm start",
+    "start-order": "cd order-service && npm start",
+    "stop-kafka": "docker-compose down",
+    "start-all": "docker-compose up -d && concurrently \"npm run start-user\" \"npm run start-order\""
+  },
+  "devDependencies": {
+    "concurrently": "^7.6.0"
+  }
+}
